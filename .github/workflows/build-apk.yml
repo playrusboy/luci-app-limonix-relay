@@ -1,0 +1,80 @@
+name: Build OpenWrt APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build APK via Alpine container
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/work" -w /work alpine:edge sh -c '
+            apk add --no-cache apk-tools
+            mkdir -p /tmp/build/files/etc/config \
+                     /tmp/build/files/etc/hotplug.d/iface \
+                     /tmp/build/files/usr/bin \
+                     /tmp/build/files/usr/share/luci/menu.d \
+                     /tmp/build/files/usr/share/rpcd/acl.d \
+                     /tmp/build/files/www/luci-static/resources/view/warp_relay \
+                     /tmp/build/scripts
+
+            # Извлекаем все файлы прямо из вашего install.sh
+            awk "
+              /^cat << '\''EOF'\'' > \/etc\// { out=\"/tmp/build/files\" \$5; next }
+              /^cat << '\''EOF'\'' > \/usr\// { out=\"/tmp/build/files\" \$5; next }
+              /^cat << '\''EOF'\'' > \/www\// { out=\"/tmp/build/files\" \$5; next }
+              /^EOF$/ { out=\"\"; next }
+              out != \"\" { print > out }
+            " install.sh
+
+            chmod +x /tmp/build/files/usr/bin/warp-relay-activate.sh /tmp/build/files/etc/hotplug.d/iface/99-warp-relay
+
+            # Скрипт обновления кэша LuCI после установки .apk
+            cat << "POST" > /tmp/build/scripts/post-install
+#!/bin/sh
+rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache/*
+/etc/init.d/rpcd restart 2>/dev/null
+/etc/init.d/uhttpd restart 2>/dev/null
+exit 0
+POST
+            chmod +x /tmp/build/scripts/post-install
+
+            # Скрипт очистки кэша LuCI после удаления .apk
+            cat << "POSTDEL" > /tmp/build/scripts/post-deinstall
+#!/bin/sh
+rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache/*
+/etc/init.d/rpcd restart 2>/dev/null
+/etc/init.d/uhttpd restart 2>/dev/null
+exit 0
+POSTDEL
+            chmod +x /tmp/build/scripts/post-deinstall
+
+            apk mkpkg \
+              --info "name:luci-app-limonix-relay" \
+              --info "version:1.0.${{ github.run_number }}-r1" \
+              --info "description:LuCI interface for WARP Relay auto-activation" \
+              --info "arch:noarch" \
+              --info "license:MIT" \
+              --info "origin:custom" \
+              --info "url:https://github.com{{ github.repository }}" \
+              --files "/tmp/build/files" \
+              --script "post-install:/tmp/build/scripts/post-install" \
+              --script "post-deinstall:/tmp/build/scripts/post-deinstall" \
+              --output "/work/luci-app-limonix-relay-1.0.${{ github.run_number }}-r1.apk"
+          '
+
+      - name: Upload APK to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Release v1.0.${{ github.run_number }}
+          files: luci-app-limonix-relay-*.apk
