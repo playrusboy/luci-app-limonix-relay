@@ -12,5 +12,5 @@ uclient-fetch -O - "[https://githubusercontent.com](https://raw.githubuserconten
 
 ## Удаление
 ```sh
-uclient-fetch -O - "https://githubusercontent.com" | sh
+uclient-fetch -O - "[https://githubusercontent.com](https://raw.githubusercontent.com/playrusboy/luci-app-limonix-relay/refs/heads/main/uninstall.sh)" | sh
 ```
